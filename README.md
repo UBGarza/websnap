@@ -3,7 +3,7 @@
 [![Build](https://github.com/UBGarza/websnap/actions/workflows/build.yml/badge.svg)](https://github.com/UBGarza/websnap/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-WebSnap is a small .NET 10 console app that opens a web page in headless Chromium using [Microsoft Playwright](https://playwright.dev/dotnet/), dismisses a cookie/GDPR consent popup if you ask it to, and saves a PNG screenshot.
+WebSnap is a .NET console app that opens a web page in headless Chromium using [Microsoft Playwright](https://playwright.dev/dotnet/), dismisses a cookie/GDPR consent popup if you ask it to, and saves a PNG screenshot.
 
 ```text
 dotnet run -- https://www.msn.com "Accept all"
@@ -14,7 +14,7 @@ dotnet run -- https://www.msn.com "Accept all"
 
 - Full-page or viewport-only screenshots.
 - Optional dismissal of a cookie consent banner by the button's accessible name (for example, `Accept all`).
-- Waits for the network to go idle before capturing, so late-loading content is included.
+- Waits for the network to go idle before capturing, so late-loading content is included. Pages that never go idle are captured anyway after a time limit.
 - Layered configuration: built-in defaults, an optional `appsettings.json`, environment variables, and command-line arguments.
 
 ## Requirements
@@ -66,6 +66,8 @@ The screenshot is written to the **current working directory**. With `dotnet run
 
 For example: `20261125_193012_www_msn_com_443.png`.
 
+WebSnap prints the file name to standard output. Warnings and errors go to standard error. The exit code is `0` if the screenshot was saved and `1` if the URL is invalid or the page couldn't be captured.
+
 ## Configuration
 
 All settings are in the `WebSnap` section. **Every setting is optional.** If nothing is configured, the defaults below apply.
@@ -73,9 +75,10 @@ All settings are in the `WebSnap` section. **Every setting is optional.** If not
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `Url` | string | `http://localhost:5173` | Page to capture. Must be an absolute URL. |
-| `CookieButtonName` | string or `null` | `null` | Accessible name of the consent button to click (for example, `Accept all`). Leave it empty to skip this step. If the button isn't found before the timeout, WebSnap continues without clicking anything. |
+| `CookieButtonName` | string or `null` | `null` | Accessible name of the consent button to click (for example, `Accept all`). Leave it empty to skip this step. If the button isn't found before the timeout, WebSnap prints a warning and continues without clicking anything. |
 | `FullPage` | bool | `true` | `true` captures the whole scrollable page. `false` captures only the viewport. |
 | `TimeoutMs` | int | `3000` | How long, in milliseconds, to wait for the consent button. |
+| `NetworkIdleTimeoutMs` | int | `30000` | How long, in milliseconds, to wait for the network to go idle. After that, WebSnap prints a warning and captures the page as it is. |
 
 ### Where settings come from
 
@@ -122,9 +125,9 @@ Settings are read from the sources below, in this order. **When the same setting
    dotnet run -- https://www.msn.com "Accept all"
    ```
 
-   You can mix positional and named arguments, but positional values have to come first. WebSnap stops treating values as positional at the first one that starts with `-` or `/` or contains `=`.
+   You can mix positional and named arguments, but positional values have to come first. WebSnap stops treating values as positional at the first one that starts with `-` or `/` or is a `name=value` pair.
 
-   > **URLs with query strings:** a URL that contains `=` (for example, `https://www.msn.com/?q=1`) can't be passed as a positional argument because WebSnap treats it as a named argument. Pass it with `--WebSnap:Url "https://www.msn.com/?q=1"` instead.
+   > **URLs with query strings:** put quotes around the URL (for example, `"https://www.msn.com/?a=1&b=2"`), because most shells treat `&` as a special character.
 
 ### Examples
 
@@ -202,6 +205,7 @@ pwsh out\win-x64\playwright.ps1 install chromium
 ├── WebSnapOptions.cs     # Strongly typed settings with defaults
 ├── appsettings.json      # Optional settings file (copied to the output folder)
 ├── WebSnap.csproj
+├── tests/WebSnap.Tests/  # Runs the built app against a local web server
 └── global.json           # Pins the .NET SDK major version
 ```
 
@@ -210,7 +214,8 @@ pwsh out\win-x64\playwright.ps1 install chromium
 Issues and pull requests are welcome. Before you open a PR, please:
 
 1. Run `dotnet build` and make sure it finishes with no warnings.
-2. Run `dotnet format` so the code follows the style in [`.editorconfig`](.editorconfig).
+2. Run `dotnet test tests/WebSnap.Tests`. The tests need the Playwright Chromium browser (see [Getting started](#getting-started)).
+3. Run `dotnet format WebSnap.csproj` and `dotnet format tests/WebSnap.Tests` so the code follows the style in [`.editorconfig`](.editorconfig).
 
 ## License
 
