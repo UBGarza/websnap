@@ -15,4 +15,8 @@ public sealed record WebSnapOptions
 
     /// Timeout in milliseconds for dismissing the cookie popup.
     public int TimeoutMs { get; init; } = 3000;
+
+    /// How long in milliseconds to wait for the network to go idle before
+    /// capturing the page anyway.
+    public int NetworkIdleTimeoutMs { get; init; } = 30000;
 }

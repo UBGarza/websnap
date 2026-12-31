@@ -7,7 +7,7 @@ using WebSnap;
 if (args.Contains("--version"))
 {
     Console.WriteLine($"websnap {GetVersion()}");
-    return;
+    return 0;
 }
 
 // Convenience: leading positional args map to Url then CookieButtonName,
@@ -29,22 +29,40 @@ var config = new ConfigurationBuilder()
 
 var options = config.GetSection("WebSnap").Get<WebSnapOptions>() ?? new WebSnapOptions();
 
-// create a Playwright instance and launch a Chromium browser
-using var playwright = await Playwright.CreateAsync();
-await using var browser = await playwright.Chromium.LaunchAsync();
-var page = await browser.NewPageAsync();
-
-// navigate to the configured URL and wait until the network is idle
-await NavigateAsync(page, options.Url);
-await DismissGdprCookiePopupAsync(page, options.CookieButtonName, options.TimeoutMs);
-
-var filename = BuildScreenshotFilename(options.Url);
-
-await page.ScreenshotAsync(new()
+if (!IsSupportedUrl(options.Url))
 {
-    Path = filename,
-    FullPage = options.FullPage
-});
+    Console.Error.WriteLine($"Error: '{options.Url}' is not a valid URL. Use a full URL such as https://www.msn.com.");
+    return 1;
+}
+
+try
+{
+    // create a Playwright instance and launch a Chromium browser
+    using var playwright = await Playwright.CreateAsync();
+    await using var browser = await playwright.Chromium.LaunchAsync();
+    var page = await browser.NewPageAsync();
+
+    await NavigateAsync(page, options.Url, options.NetworkIdleTimeoutMs);
+    await DismissGdprCookiePopupAsync(page, options.CookieButtonName, options.TimeoutMs);
+
+    var filename = BuildScreenshotFilename(options.Url);
+
+    await page.ScreenshotAsync(new()
+    {
+        Path = filename,
+        FullPage = options.FullPage
+    });
+
+    // Only the filename goes to stdout, so scripts can read it. Messages go to stderr.
+    Console.WriteLine(filename);
+    return 0;
+}
+catch (Exception e) when (e is PlaywrightException or TimeoutException)
+{
+    Console.Error.WriteLine($"Error: could not capture {options.Url}");
+    Console.Error.WriteLine(e.Message);
+    return 1;
+}
 
 #region Version
 
@@ -65,8 +83,8 @@ static string GetVersion()
 #region Arguments Parsing
 
 /// Splits leading bare tokens (positional convenience args) from named flags.
-/// Once a token starts with '-' or '/' or contains '=', it and the rest are
-/// treated as named args and handed to AddCommandLine.
+/// Once a token starts with '-' or '/' or is a key=value pair, it and the rest
+/// are treated as named args and handed to AddCommandLine.
 static (List<string> Positional, string[] Named) SplitArgs(string[] args)
 {
     var positional = new List<string>();
@@ -74,7 +92,7 @@ static (List<string> Positional, string[] Named) SplitArgs(string[] args)
     while (index < args.Length
         && !args[index].StartsWith('-')
         && !args[index].StartsWith('/')
-        && !args[index].Contains('='))
+        && !IsKeyValuePair(args[index]))
     {
         positional.Add(args[index]);
         index++;
@@ -83,13 +101,39 @@ static (List<string> Positional, string[] Named) SplitArgs(string[] args)
     return (positional, args[index..]);
 }
 
+/// True for `WebSnap:Url=https://...`, but not for a URL that has '=' in its
+/// query string, where "://" comes before the first '='.
+static bool IsKeyValuePair(string arg)
+{
+    var equals = arg.IndexOf('=');
+    return equals >= 0 && !arg[..equals].Contains("://");
+}
+
+/// The scheme check rejects input like "localhost:5173", which parses as an
+/// absolute URL with the scheme "localhost".
+static bool IsSupportedUrl(string url) =>
+    Uri.TryCreate(url, UriKind.Absolute, out var uri)
+    && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeFile);
+
 #endregion
 
 #region Website Navigation and Interaction
 
-/// Navigates to the specified URL and waits until the network is idle.
-static async Task NavigateAsync(IPage page, string url) =>
-    await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.NetworkIdle });
+/// Navigates to the specified URL, then gives the network a chance to go idle.
+/// Some pages never go idle (ads, polling), so that wait is best effort.
+static async Task NavigateAsync(IPage page, string url, int networkIdleTimeoutMs)
+{
+    await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
+
+    try
+    {
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle, new() { Timeout = networkIdleTimeoutMs });
+    }
+    catch (TimeoutException)
+    {
+        Console.Error.WriteLine($"Warning: the network was still busy after {networkIdleTimeoutMs} ms; capturing the page anyway.");
+    }
+}
 
 /// Clicks a GDPR/cookie popup button by accessible name when provided.
 static async Task DismissGdprCookiePopupAsync(IPage page, string? buttonName, int timeoutMs)
@@ -105,8 +149,9 @@ static async Task DismissGdprCookiePopupAsync(IPage page, string? buttonName, in
     {
         await button.First.ClickAsync(new() { Timeout = timeoutMs });
     }
-    catch (PlaywrightException)
+    catch (Exception e) when (e is PlaywrightException or TimeoutException)
     {
+        Console.Error.WriteLine($"Warning: could not click a button named '{buttonName}' within {timeoutMs} ms; continuing without it.");
     }
 }
 

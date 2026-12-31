@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Playwright 1.59 does not support Ubuntu 26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -19,10 +20,18 @@ jobs:
           global-json-file: global.json
 
       - name: Restore
-        run: dotnet restore
+        run: dotnet restore tests/WebSnap.Tests
 
       - name: Build
-        run: dotnet build --no-restore -c Release
+        run: dotnet build tests/WebSnap.Tests --no-restore -c Release
 
       - name: Check formatting
-        run: dotnet format --verify-no-changes --no-restore
+        run: |
+          dotnet format WebSnap.csproj --verify-no-changes --no-restore
+          dotnet format tests/WebSnap.Tests --verify-no-changes --no-restore
+
+      - name: Install Chromium
+        run: pwsh bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: Test
+        run: dotnet test tests/WebSnap.Tests --no-build -c Release
